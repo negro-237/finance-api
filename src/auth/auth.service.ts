@@ -104,6 +104,25 @@ export class AuthService {
     };
   }
 
+  async getProfile(userId: number) {
+    const profile = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        firstName: true,
+        lastName: true,
+        emailVerified: true,
+      },
+    });
+
+    if (!profile) {
+      throw new UnauthorizedException();
+    }
+
+    return profile;
+  }
+
   private async generateTokens(userId: number, email: string) {
     const payload = {
       sub: userId,
