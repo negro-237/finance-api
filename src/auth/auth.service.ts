@@ -1,6 +1,8 @@
 import {
   ConflictException,
   Injectable,
+  Logger,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 
@@ -16,6 +18,8 @@ import { EmailService } from '../email/email.service.js';
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
@@ -45,12 +49,15 @@ export class AuthService {
       },
     });
 
-    //const tokens = await this.generateTokens(user.id, user.email);
-
-    await this.createEmailVerification(user.email);
+    const verificationEmailSent = await this.createEmailVerification(
+      user.email,
+    );
 
     return {
-      message: 'A verification code has been sent to your email.',
+      message: verificationEmailSent
+        ? 'A verification code has been sent to your email.'
+        : 'Account created. Request a new verification code to continue.',
+      verificationEmailSent,
     };
   }
 
@@ -65,16 +72,17 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    if (!user.emailVerified) {
-      throw new UnauthorizedException(
-        'Please verify your email address before logging in.',
-      );
-    }
-
     const passwordValid = await bcrypt.compare(dto.password, user.password);
 
     if (!passwordValid) {
       throw new UnauthorizedException('Invalid credentials');
+    }
+
+    if (!user.emailVerified) {
+      throw new UnauthorizedException({
+        code: 'EMAIL_NOT_VERIFIED',
+        message: 'Please verify your email address before logging in.',
+      });
     }
 
     const tokens = await this.generateTokens(user.id, user.email);
@@ -128,7 +136,7 @@ export class AuthService {
     return randomInt(100000, 1000000).toString();
   }
 
-  private async createEmailVerification(email: string): Promise<void> {
+  private async createEmailVerification(email: string): Promise<boolean> {
     const code = this.generateVerificationCode();
 
     const codeHash = await bcrypt.hash(code, 10);
@@ -149,7 +157,16 @@ export class AuthService {
       },
     });
 
-    await this.emailService.sendVerificationCode(email, code);
+    try {
+      await this.emailService.sendVerificationCode(email, code);
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      this.logger.error(
+        `Verification email delivery failed (${code ?? 'UNKNOWN'}).`,
+      );
+      return false;
+    }
   }
 
   async verifyEmail(email: string, code: string) {
@@ -235,7 +252,12 @@ export class AuthService {
     });
 
     if (user && !user.emailVerified) {
-      await this.createEmailVerification(email);
+      const sent = await this.createEmailVerification(email);
+      if (!sent) {
+        throw new ServiceUnavailableException(
+          'Unable to send a verification code. Please try again later.',
+        );
+      }
     }
 
     return {

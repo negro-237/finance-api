@@ -7,10 +7,15 @@ export class EmailService {
   private readonly transporter;
 
   constructor(private readonly configService: ConfigService) {
+    const port = Number(this.configService.get<string>('MAIL_PORT') ?? '587');
     this.transporter = nodemailer.createTransport({
       host: this.configService.get<string>('MAIL_HOST'),
-      port: this.configService.get<number>('MAIL_PORT'),
-      secure: this.configService.get<number>('MAIL_PORT') === 465,
+      port,
+      secure: port === 465,
+      requireTLS: port === 587,
+      connectionTimeout: 5000,
+      greetingTimeout: 5000,
+      socketTimeout: 5000,
       auth: {
         user: this.configService.get<string>('MAIL_USER'),
         pass: this.configService.get<string>('MAIL_PASSWORD'),
