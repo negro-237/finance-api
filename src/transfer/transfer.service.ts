@@ -54,6 +54,12 @@ export class TransferService {
         throw new NotFoundException('Destination account not found.');
       }
 
+      if (sourceAccount.currency !== destinationAccount.currency) {
+        throw new BadRequestException(
+          'Les deux comptes doivent utiliser la même devise.',
+        );
+      }
+
       /*
        * Vérifier le solde du compte source.
        *
