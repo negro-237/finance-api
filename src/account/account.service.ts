@@ -14,7 +14,7 @@ export class AccountService {
         name: dto.name,
         type: dto.type,
         description: dto.description,
-        currency: dto.currency ?? 'CAD',
+        currency: dto.currency ?? 'XAF',
         userId,
       },
     });

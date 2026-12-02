@@ -16,7 +16,7 @@ interface MonthlyOverview {
 export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getDashboard(userId: number) {
+  async getDashboard(userId: number, requestedCurrency?: string) {
     const now = new Date();
 
     /*
@@ -35,15 +35,27 @@ export class DashboardService {
      * ============================================================
      */
 
-    const accounts = await this.prisma.account.findMany({
+    const allAccounts = await this.prisma.account.findMany({
       where: {
         userId,
-        isActive: true,
       },
       orderBy: {
         name: 'asc',
       },
     });
+    const accounts = allAccounts.filter((account) => account.isActive);
+    const currencies = [
+      ...new Set(allAccounts.map((account) => account.currency)),
+    ].sort();
+    const currency =
+      requestedCurrency === undefined
+        ? undefined
+        : (currencies.find((code) => code === requestedCurrency) ??
+          (currencies.includes('XAF') ? 'XAF' : (currencies[0] ?? 'XAF')));
+    const transactionScope: Prisma.TransactionWhereInput = {
+      userId,
+      ...(currency && { account: { currency } }),
+    };
 
     /*
      * ============================================================
@@ -51,7 +63,10 @@ export class DashboardService {
      * ============================================================
      */
 
-    const totalBalance = accounts.reduce(
+    const balanceAccounts = currency
+      ? accounts.filter((account) => account.currency === currency)
+      : accounts;
+    const totalBalance = balanceAccounts.reduce(
       (total, account) => total.add(account.balance),
       new Prisma.Decimal(0),
     );
@@ -64,7 +79,7 @@ export class DashboardService {
 
     const monthlyIncome = await this.prisma.transaction.aggregate({
       where: {
-        userId,
+        ...transactionScope,
         type: 'INCOME',
         date: {
           gte: startOfMonth,
@@ -84,7 +99,7 @@ export class DashboardService {
 
     const monthlyExpense = await this.prisma.transaction.aggregate({
       where: {
-        userId,
+        ...transactionScope,
         type: 'EXPENSE',
         date: {
           gte: startOfMonth,
@@ -115,7 +130,7 @@ export class DashboardService {
     const expensesByCategory = await this.prisma.transaction.groupBy({
       by: ['categoryId'],
       where: {
-        userId,
+        ...transactionScope,
         type: 'EXPENSE',
         date: {
           gte: startOfMonth,
@@ -138,21 +153,26 @@ export class DashboardService {
      * ============================================================
      */
 
-    const budgets = await this.prisma.budget.findMany({
-      where: {
-        userId,
-        month: now.getMonth() + 1,
-        year: now.getFullYear(),
-      },
-      include: {
-        category: true,
-      },
-      orderBy: {
-        category: {
-          name: 'asc',
-        },
-      },
-    });
+    // Budgets have no currency, so their amounts can only be interpreted
+    // when all of the user's accounts share a currency.
+    const budgets =
+      currency && currencies.length > 1
+        ? []
+        : await this.prisma.budget.findMany({
+            where: {
+              userId,
+              month: now.getMonth() + 1,
+              year: now.getFullYear(),
+            },
+            include: {
+              category: true,
+            },
+            orderBy: {
+              category: {
+                name: 'asc',
+              },
+            },
+          });
 
     const budgetCategoryIds = budgets.map((budget) => budget.categoryId);
 
@@ -161,7 +181,7 @@ export class DashboardService {
         ? await this.prisma.transaction.groupBy({
             by: ['categoryId'],
             where: {
-              userId,
+              ...transactionScope,
               type: 'EXPENSE',
               categoryId: {
                 in: budgetCategoryIds,
@@ -264,9 +284,7 @@ export class DashboardService {
      */
 
     const recentTransactions = await this.prisma.transaction.findMany({
-      where: {
-        userId,
-      },
+      where: transactionScope,
       include: {
         account: true,
         category: true,
@@ -292,6 +310,7 @@ export class DashboardService {
     const recentTransfers = await this.prisma.transfer.findMany({
       where: {
         userId,
+        ...(currency && { sourceAccount: { currency } }),
       },
       include: {
         sourceAccount: true,
@@ -309,7 +328,7 @@ export class DashboardService {
      * ============================================================
      */
 
-    const monthlyOverview = await this.getMonthlyOverview(userId);
+    const monthlyOverview = await this.getMonthlyOverview(transactionScope);
 
     /*
      * ============================================================
@@ -318,6 +337,8 @@ export class DashboardService {
      */
 
     return {
+      currency,
+      currencies,
       summary: {
         totalBalance: this.decimalToNumber(totalBalance),
 
@@ -420,7 +441,9 @@ export class DashboardService {
    * ============================================================
    */
 
-  private async getMonthlyOverview(userId: number): Promise<MonthlyOverview[]> {
+  private async getMonthlyOverview(
+    transactionScope: Prisma.TransactionWhereInput,
+  ): Promise<MonthlyOverview[]> {
     const months: MonthlyOverview[] = [];
 
     const now = new Date();
@@ -437,7 +460,7 @@ export class DashboardService {
       const [income, expense] = await Promise.all([
         this.prisma.transaction.aggregate({
           where: {
-            userId,
+            ...transactionScope,
             type: 'INCOME',
             date: {
               gte: start,
@@ -451,7 +474,7 @@ export class DashboardService {
 
         this.prisma.transaction.aggregate({
           where: {
-            userId,
+            ...transactionScope,
             type: 'EXPENSE',
             date: {
               gte: start,
