@@ -11,10 +11,16 @@ import * as bcrypt from 'bcrypt';
 import { randomInt } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 
+import type { User } from '../../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { LoginDto } from './dto/login.dto.js';
+import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { EmailService } from '../email/email.service.js';
+
+const passwordResetLifetimeMs = 10 * 60 * 1000;
+const passwordResetResendDelayMs = 60 * 1000;
+const passwordResetMaxAttempts = 5;
 
 @Injectable()
 export class AuthService {
@@ -85,18 +91,22 @@ export class AuthService {
       });
     }
 
-    const tokens = await this.generateTokens(user.id, user.email);
+    const tokens = await this.generateTokens(user);
 
     const refreshTokenHash = await bcrypt.hash(tokens.refreshToken, 12);
 
-    await this.prisma.user.update({
+    const updated = await this.prisma.user.updateMany({
       where: {
         id: user.id,
+        password: user.password,
       },
       data: {
         refreshTokenHash,
       },
     });
+    if (updated.count === 0) {
+      throw new UnauthorizedException('Invalid credentials');
+    }
 
     return {
       user: this.sanitizeUser(user),
@@ -123,10 +133,11 @@ export class AuthService {
     return profile;
   }
 
-  private async generateTokens(userId: number, email: string) {
+  private async generateTokens(user: Pick<User, 'id' | 'email' | 'passwordVersion'>) {
     const payload = {
-      sub: userId,
-      email,
+      sub: user.id,
+      email: user.email,
+      version: user.passwordVersion,
     };
 
     const accessToken = await this.jwtService.signAsync(payload, {
@@ -145,10 +156,16 @@ export class AuthService {
     };
   }
 
-  private sanitizeUser(user: any) {
-    const { password, refreshTokenHash, ...safeUser } = user;
-
-    return safeUser;
+  private sanitizeUser(user: User) {
+    return {
+      id: user.id,
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      emailVerified: user.emailVerified,
+      createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
+    };
   }
 
   private generateVerificationCode(): string {
@@ -284,11 +301,97 @@ export class AuthService {
     };
   }
 
+  async requestPasswordReset(email: string): Promise<void> {
+    const code = this.generateVerificationCode();
+    const codeHash = await bcrypt.hash(code, 10);
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      select: { id: true, email: true },
+    });
+    if (!user) return;
+
+    const expiresAt = new Date(Date.now() + passwordResetLifetimeMs);
+    const resendCutoff = new Date(expiresAt.getTime() - passwordResetResendDelayMs);
+    const issued = await this.prisma.user.updateMany({
+      where: {
+        id: user.id,
+        OR: [
+          { passwordResetExpiresAt: null },
+          { passwordResetExpiresAt: { lte: resendCutoff } },
+        ],
+      },
+      data: {
+        passwordResetCodeHash: codeHash,
+        passwordResetExpiresAt: expiresAt,
+        passwordResetAttempts: 0,
+      },
+    });
+
+    if (issued.count === 1) {
+      void this.emailService.sendPasswordResetCode(user.email, code).catch(() => {
+        this.logger.error('Password reset email delivery failed.');
+      });
+    }
+  }
+
+  async resetPassword(dto: ResetPasswordDto): Promise<void> {
+    const user = await this.prisma.user.findUnique({
+      where: { email: dto.email },
+      select: {
+        id: true,
+        passwordResetCodeHash: true,
+        passwordResetExpiresAt: true,
+        passwordResetAttempts: true,
+      },
+    });
+    const invalidCode = () => new UnauthorizedException({
+      code: 'INVALID_PASSWORD_RESET_CODE',
+      message: 'The password reset code is invalid or expired.',
+    });
+    if (
+      !user?.passwordResetCodeHash ||
+      !user.passwordResetExpiresAt ||
+      user.passwordResetExpiresAt.getTime() <= Date.now() ||
+      user.passwordResetAttempts >= passwordResetMaxAttempts
+    ) {
+      throw invalidCode();
+    }
+
+    const currentCode = () => ({
+      id: user.id,
+      passwordResetCodeHash: user.passwordResetCodeHash,
+      passwordResetExpiresAt: { gt: new Date() },
+      passwordResetAttempts: { lt: passwordResetMaxAttempts },
+    });
+    if (!(await bcrypt.compare(dto.code, user.passwordResetCodeHash))) {
+      await this.prisma.user.updateMany({
+        where: currentCode(),
+        data: { passwordResetAttempts: { increment: 1 } },
+      });
+      throw invalidCode();
+    }
+
+    const password = await bcrypt.hash(dto.password, 12);
+    const consumed = await this.prisma.user.updateMany({
+      where: currentCode(),
+      data: {
+        password,
+        passwordVersion: { increment: 1 },
+        refreshTokenHash: null,
+        passwordResetCodeHash: null,
+        passwordResetExpiresAt: null,
+        passwordResetAttempts: 0,
+      },
+    });
+    if (consumed.count === 0) throw invalidCode();
+  }
+
   async refreshTokens(refreshToken: string) {
     try {
       const payload = await this.jwtService.verifyAsync<{
         sub: number;
         email: string;
+        version?: number;
       }>(refreshToken, {
         secret: this.configService.getOrThrow<string>('JWT_REFRESH_SECRET'),
       });
@@ -299,7 +402,7 @@ export class AuthService {
         },
       });
 
-      if (!user || !user.refreshTokenHash) {
+      if (!user || !user.refreshTokenHash || (payload.version ?? 0) !== user.passwordVersion) {
         throw new UnauthorizedException('Invalid refresh token');
       }
 
@@ -309,18 +412,23 @@ export class AuthService {
         throw new UnauthorizedException('Invalid refresh token');
       }
 
-      const tokens = await this.generateTokens(user.id, user.email);
+      const tokens = await this.generateTokens(user);
 
       const refreshTokenHash = await bcrypt.hash(tokens.refreshToken, 12);
 
-      await this.prisma.user.update({
+      const rotated = await this.prisma.user.updateMany({
         where: {
           id: user.id,
+          refreshTokenHash: user.refreshTokenHash,
+          passwordVersion: user.passwordVersion,
         },
         data: {
           refreshTokenHash,
         },
       });
+      if (rotated.count === 0) {
+        throw new UnauthorizedException('Invalid refresh token');
+      }
 
       return tokens;
     } catch {

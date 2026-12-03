@@ -53,4 +53,17 @@ export class EmailService {
       `,
     });
   }
+
+  async sendPasswordResetCode(email: string, code: string): Promise<void> {
+    const from = this.configService.get<string>('MAIL_FROM');
+    const fromName =
+      this.configService.get<string>('MAIL_FROM_NAME') ?? 'Finance App';
+
+    await this.transporter.sendMail({
+      from: `"${fromName}" <${from}>`,
+      to: email,
+      subject: 'Réinitialisation de votre mot de passe Finance',
+      text: `Votre code de réinitialisation est ${code}. Il est valable 10 minutes.\n\nSi vous n’avez pas demandé ce code, ignorez ce message.`,
+    });
+  }
 }

@@ -15,6 +15,11 @@ model User {
   lastName         String?
   refreshTokenHash String?
 
+  passwordResetCodeHash  String?
+  passwordResetExpiresAt DateTime?
+  passwordResetAttempts  Int       @default(0)
+  passwordVersion        Int       @default(0)
+
   emailVerified Boolean @default(false)
 
   createdAt DateTime @default(now())
