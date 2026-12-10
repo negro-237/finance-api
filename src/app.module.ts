@@ -10,8 +10,10 @@ import { TransactionModule } from './transaction/transaction.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { TransferModule } from './transfer/transfer.module.js';
 import { BudgetModule } from './budget/budget.module.js';
+import { AdminController } from './admin/admin.controller.js';
 
 @Module({
+  controllers: [AdminController],
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,

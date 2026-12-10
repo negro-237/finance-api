@@ -25,12 +25,13 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  accounts     Account[]
-  categories   Category[]
-  transactions Transaction[]
-  budgets      Budget[]
-  transfers    Transfer[]
-  sessions     AuthSession[]
+  accounts           Account[]
+  categories         Category[]
+  transactions       Transaction[]
+  budgets            Budget[]
+  transfers          Transfer[]
+  sessions           AuthSession[]
+  emailVerifications EmailVerification[]
 }
 
 model AuthSession {
@@ -193,6 +194,7 @@ model EmailVerification {
   expiresAt DateTime
   attempts  Int      @default(0)
   createdAt DateTime @default(now())
+  user      User     @relation(fields: [email], references: [email], onDelete: Cascade)
 
   @@index([email])
 }

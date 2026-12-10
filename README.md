@@ -36,6 +36,18 @@ $ npm run test:cov
 
 ## Deployment
 
+### Tableau de bord des comptes Finance
+
+Depuis le dossier de l’API, génère un mot de passe dédié et son hachage.
+
+```bash
+node --input-type=module -e 'import { randomBytes } from "node:crypto"; import bcrypt from "bcrypt"; const password = randomBytes(24).toString("base64url"); console.log("Mot de passe à conserver", password); console.log("ADMIN_DASHBOARD_PASSWORD_HASH=" + await bcrypt.hash(password, 12));'
+```
+
+Conserve le mot de passe dans ton gestionnaire de mots de passe et copie uniquement la ligne `ADMIN_DASHBOARD_PASSWORD_HASH=...` dans le `.env` privé du VPS. Redémarre `finance-api` sous PM2 ou déploie la nouvelle version. Ouvre le tableau de bord en HTTPS et saisis `admin` comme identifiant avec le mot de passe généré. La page est désactivée lorsque la variable est vide. [Administration Finance](https://finance.negro-services.com/api/v1/admin)
+
+### Déploiement NestJS
+
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
 
 If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:

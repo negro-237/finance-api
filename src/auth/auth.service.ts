@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   ServiceUnavailableException,
@@ -22,6 +23,8 @@ const passwordResetLifetimeMs = 10 * 60 * 1000;
 const passwordResetResendDelayMs = 60 * 1000;
 const passwordResetMaxAttempts = 5;
 const refreshLifetimeSeconds = 7 * 24 * 60 * 60;
+const missingAccountHash =
+  '$2b$12$bF6uodekbLUYTdfRi8Ug3e.topohHZiSRx2sLicQfdDlDhf1YK.R.';
 const refreshDigest = (token: string) =>
   createHash('sha256').update(token).digest('hex');
 const sessionExpiry = () =>
@@ -467,6 +470,30 @@ export class AuthService {
       return tokens;
     } catch {
       throw new UnauthorizedException('Invalid refresh token');
+    }
+  }
+
+  async deleteAccount(
+    identity: { id: number } | { email: string },
+    password: string,
+  ): Promise<void> {
+    const user = await this.prisma.user.findUnique({
+      where: identity,
+      select: { id: true, password: true },
+    });
+    const valid = await bcrypt.compare(
+      password,
+      user?.password ?? missingAccountHash,
+    );
+    if (!user || !valid)
+      throw new ForbiddenException('Identifiants incorrects.');
+
+    // The foreign keys also remove verification codes, sessions and their data.
+    const removed = await this.prisma.user.deleteMany({
+      where: { id: user.id, password: user.password },
+    });
+    if (removed.count !== 1) {
+      throw new ForbiddenException('Identifiants incorrects.');
     }
   }
 

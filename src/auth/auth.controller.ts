@@ -18,6 +18,7 @@ import { ResendVerificationDto } from './dto/resend-verification.dto.js';
 import { RefreshTokenDto } from './dto/refresh-token.dto.js';
 import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
+import { DeleteAccountDto } from './dto/delete-account.dto.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
 
 @Controller('auth')
@@ -82,6 +83,17 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   getMe(@Req() req: { user: { userId: number } }) {
     return this.authService.getProfile(req.user.userId);
+  }
+
+  @Post('delete-account')
+  @UseGuards(JwtAuthGuard, ThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async deleteAccount(
+    @Req() req: { user: { userId: number } },
+    @Body() dto: DeleteAccountDto,
+  ) {
+    await this.authService.deleteAccount({ id: req.user.userId }, dto.password);
   }
 
   @Post('logout')
