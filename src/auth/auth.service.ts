@@ -8,7 +8,7 @@ import {
 
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { randomInt } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 
 import type { User } from '../../generated/prisma/client.js';
@@ -21,6 +21,11 @@ import { EmailService } from '../email/email.service.js';
 const passwordResetLifetimeMs = 10 * 60 * 1000;
 const passwordResetResendDelayMs = 60 * 1000;
 const passwordResetMaxAttempts = 5;
+const refreshLifetimeSeconds = 7 * 24 * 60 * 60;
+const refreshDigest = (token: string) =>
+  createHash('sha256').update(token).digest('hex');
+const sessionExpiry = () =>
+  new Date(Date.now() + refreshLifetimeSeconds * 1000);
 
 @Injectable()
 export class AuthService {
@@ -91,22 +96,17 @@ export class AuthService {
       });
     }
 
-    const tokens = await this.generateTokens(user);
-
-    const refreshTokenHash = await bcrypt.hash(tokens.refreshToken, 12);
-
-    const updated = await this.prisma.user.updateMany({
-      where: {
-        id: user.id,
-        password: user.password,
-      },
+    const sessionId = randomUUID();
+    const tokens = await this.generateTokens(user, sessionId);
+    await this.prisma.authSession.create({
       data: {
-        refreshTokenHash,
+        id: sessionId,
+        userId: user.id,
+        passwordVersion: user.passwordVersion,
+        refreshHash: refreshDigest(tokens.refreshToken),
+        expiresAt: sessionExpiry(),
       },
     });
-    if (updated.count === 0) {
-      throw new UnauthorizedException('Invalid credentials');
-    }
 
     return {
       user: this.sanitizeUser(user),
@@ -133,11 +133,15 @@ export class AuthService {
     return profile;
   }
 
-  private async generateTokens(user: Pick<User, 'id' | 'email' | 'passwordVersion'>) {
+  private async generateTokens(
+    user: Pick<User, 'id' | 'email' | 'passwordVersion'>,
+    sessionId: string,
+  ) {
     const payload = {
       sub: user.id,
       email: user.email,
       version: user.passwordVersion,
+      sid: sessionId,
     };
 
     const accessToken = await this.jwtService.signAsync(payload, {
@@ -147,7 +151,8 @@ export class AuthService {
 
     const refreshToken = await this.jwtService.signAsync(payload, {
       secret: this.configService.getOrThrow<string>('JWT_REFRESH_SECRET'),
-      expiresIn: '7d',
+      expiresIn: refreshLifetimeSeconds,
+      jwtid: randomUUID(),
     });
 
     return {
@@ -311,7 +316,9 @@ export class AuthService {
     if (!user) return;
 
     const expiresAt = new Date(Date.now() + passwordResetLifetimeMs);
-    const resendCutoff = new Date(expiresAt.getTime() - passwordResetResendDelayMs);
+    const resendCutoff = new Date(
+      expiresAt.getTime() - passwordResetResendDelayMs,
+    );
     const issued = await this.prisma.user.updateMany({
       where: {
         id: user.id,
@@ -328,9 +335,11 @@ export class AuthService {
     });
 
     if (issued.count === 1) {
-      void this.emailService.sendPasswordResetCode(user.email, code).catch(() => {
-        this.logger.error('Password reset email delivery failed.');
-      });
+      void this.emailService
+        .sendPasswordResetCode(user.email, code)
+        .catch(() => {
+          this.logger.error('Password reset email delivery failed.');
+        });
     }
   }
 
@@ -344,10 +353,11 @@ export class AuthService {
         passwordResetAttempts: true,
       },
     });
-    const invalidCode = () => new UnauthorizedException({
-      code: 'INVALID_PASSWORD_RESET_CODE',
-      message: 'The password reset code is invalid or expired.',
-    });
+    const invalidCode = () =>
+      new UnauthorizedException({
+        code: 'INVALID_PASSWORD_RESET_CODE',
+        message: 'The password reset code is invalid or expired.',
+      });
     if (
       !user?.passwordResetCodeHash ||
       !user.passwordResetExpiresAt ||
@@ -372,18 +382,21 @@ export class AuthService {
     }
 
     const password = await bcrypt.hash(dto.password, 12);
-    const consumed = await this.prisma.user.updateMany({
-      where: currentCode(),
-      data: {
-        password,
-        passwordVersion: { increment: 1 },
-        refreshTokenHash: null,
-        passwordResetCodeHash: null,
-        passwordResetExpiresAt: null,
-        passwordResetAttempts: 0,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      const consumed = await tx.user.updateMany({
+        where: currentCode(),
+        data: {
+          password,
+          passwordVersion: { increment: 1 },
+          refreshTokenHash: null,
+          passwordResetCodeHash: null,
+          passwordResetExpiresAt: null,
+          passwordResetAttempts: 0,
+        },
+      });
+      if (consumed.count === 0) throw invalidCode();
+      await tx.authSession.deleteMany({ where: { userId: user.id } });
     });
-    if (consumed.count === 0) throw invalidCode();
   }
 
   async refreshTokens(refreshToken: string) {
@@ -392,6 +405,7 @@ export class AuthService {
         sub: number;
         email: string;
         version?: number;
+        sid?: string;
       }>(refreshToken, {
         secret: this.configService.getOrThrow<string>('JWT_REFRESH_SECRET'),
       });
@@ -402,32 +416,52 @@ export class AuthService {
         },
       });
 
-      if (!user || !user.refreshTokenHash || (payload.version ?? 0) !== user.passwordVersion) {
+      if (!user || (payload.version ?? 0) !== user.passwordVersion) {
         throw new UnauthorizedException('Invalid refresh token');
       }
 
-      const valid = await bcrypt.compare(refreshToken, user.refreshTokenHash);
-
-      if (!valid) {
-        throw new UnauthorizedException('Invalid refresh token');
-      }
-
-      const tokens = await this.generateTokens(user);
-
-      const refreshTokenHash = await bcrypt.hash(tokens.refreshToken, 12);
-
-      const rotated = await this.prisma.user.updateMany({
-        where: {
-          id: user.id,
-          refreshTokenHash: user.refreshTokenHash,
-          passwordVersion: user.passwordVersion,
-        },
-        data: {
-          refreshTokenHash,
-        },
-      });
-      if (rotated.count === 0) {
-        throw new UnauthorizedException('Invalid refresh token');
+      const sessionId = payload.sid ?? randomUUID();
+      const tokens = await this.generateTokens(user, sessionId);
+      const refreshHash = refreshDigest(tokens.refreshToken);
+      if (payload.sid) {
+        const rotated = await this.prisma.authSession.updateMany({
+          where: {
+            id: sessionId,
+            userId: user.id,
+            passwordVersion: user.passwordVersion,
+            refreshHash: refreshDigest(refreshToken),
+            expiresAt: { gt: new Date() },
+          },
+          data: { refreshHash, expiresAt: sessionExpiry() },
+        });
+        if (rotated.count !== 1) throw new UnauthorizedException();
+      } else {
+        if (
+          !user.refreshTokenHash ||
+          !(await bcrypt.compare(refreshToken, user.refreshTokenHash))
+        ) {
+          throw new UnauthorizedException();
+        }
+        await this.prisma.$transaction(async (tx) => {
+          const consumed = await tx.user.updateMany({
+            where: {
+              id: user.id,
+              passwordVersion: user.passwordVersion,
+              refreshTokenHash: user.refreshTokenHash,
+            },
+            data: { refreshTokenHash: null },
+          });
+          if (consumed.count !== 1) throw new UnauthorizedException();
+          await tx.authSession.create({
+            data: {
+              id: sessionId,
+              userId: user.id,
+              passwordVersion: user.passwordVersion,
+              refreshHash,
+              expiresAt: sessionExpiry(),
+            },
+          });
+        });
       }
 
       return tokens;
@@ -436,15 +470,17 @@ export class AuthService {
     }
   }
 
-  async logout(userId: number) {
-    await this.prisma.user.update({
-      where: {
-        id: userId,
-      },
-      data: {
-        refreshTokenHash: null,
-      },
-    });
+  async logout(userId: number, sessionId?: string) {
+    if (sessionId) {
+      await this.prisma.authSession.deleteMany({
+        where: { id: sessionId, userId },
+      });
+    } else {
+      await this.prisma.user.update({
+        where: { id: userId },
+        data: { refreshTokenHash: null },
+      });
+    }
 
     return {
       message: 'Logged out successfully.',

@@ -30,6 +30,55 @@ model User {
   transactions Transaction[]
   budgets      Budget[]
   transfers    Transfer[]
+  sessions     AuthSession[]
+}
+
+model AuthSession {
+  id              String       @id @db.Char(36)
+  userId          Int
+  passwordVersion Int
+  refreshHash     String       @db.Char(64)
+  expiresAt       DateTime
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pushDevices     PushDevice[]
+
+  @@index([userId])
+}
+
+model PushDevice {
+  id          String               @id @db.Char(36)
+  target      String               @unique @db.VarChar(512)
+  sessionId   String               @db.Char(36)
+  session     AuthSession          @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  deliveries  BudgetPushDelivery[]
+
+  @@index([sessionId])
+}
+
+model BudgetPushAlert {
+  id         Int                  @id @default(autoincrement())
+  budgetId   Int
+  year       Int
+  month      Int
+  threshold  Int
+  budget     Budget               @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  deliveries BudgetPushDelivery[]
+
+  @@unique([budgetId, year, month, threshold])
+}
+
+model BudgetPushDelivery {
+  id          Int             @id @default(autoincrement())
+  alertId     Int
+  deviceId    String          @db.Char(36)
+  attempts    Int             @default(0)
+  nextTryAt   DateTime        @default(now())
+  completedAt DateTime?
+  alert       BudgetPushAlert @relation(fields: [alertId], references: [id], onDelete: Cascade)
+  device      PushDevice      @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([alertId, deviceId])
+  @@index([completedAt, nextTryAt])
 }
 
 model Account {
@@ -119,6 +168,7 @@ enum TransactionType {
 }
 
 model Budget {
+  pushAlerts BudgetPushAlert[]
   id     Int     @id @default(autoincrement())
   amount Decimal @db.Decimal(15, 2)
   month  Int

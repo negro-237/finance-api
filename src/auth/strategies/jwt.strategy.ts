@@ -2,10 +2,14 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+import { PrismaService } from '../../prisma/prisma.service.js';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    configService: ConfigService,
+    private readonly prisma: PrismaService,
+  ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
@@ -13,14 +17,32 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: { sub: number; email: string }) {
+  async validate(payload: {
+    sub: number;
+    email: string;
+    sid?: string;
+    version?: number;
+  }) {
     if (!payload.sub || !payload.email) {
       throw new UnauthorizedException();
+    }
+    if (payload.sid) {
+      const session = await this.prisma.authSession.findFirst({
+        where: {
+          id: payload.sid,
+          userId: payload.sub,
+          expiresAt: { gt: new Date() },
+          user: { passwordVersion: payload.version ?? 0 },
+        },
+        select: { id: true },
+      });
+      if (!session) throw new UnauthorizedException();
     }
 
     return {
       userId: payload.sub,
       email: payload.email,
+      sessionId: payload.sid,
     };
   }
 }

@@ -1,4 +1,13 @@
-import { Body, Controller, Post, Get, HttpCode, HttpStatus, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Post,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 
 import { AuthService } from './auth.service.js';
@@ -77,7 +86,7 @@ export class AuthController {
 
   @Post('logout')
   @UseGuards(JwtAuthGuard)
-  logout(@Req() req: any) {
-    return this.authService.logout(req.user.userId);
+  logout(@Req() req: { user: { userId: number; sessionId?: string } }) {
+    return this.authService.logout(req.user.userId, req.user.sessionId);
   }
 }
