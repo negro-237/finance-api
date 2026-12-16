@@ -4,7 +4,7 @@ function layout(title: string, body: string): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${title} · Finance</title>
+  <title>${title} · Ma Kombi</title>
   <style>
     :root { color-scheme: light; font: 100%/1.6 system-ui, sans-serif; color: #163733; background: #f6f2e8; }
     body { margin: 0; padding: clamp(1rem, 5vw, 4rem); }
@@ -24,7 +24,7 @@ function layout(title: string, body: string): string {
   </style>
 </head>
 <body><main>
-  <header>Finance</header>
+  <header>Ma Kombi</header>
   <h1>${title}</h1>
   ${body}
 </main></body>
@@ -33,13 +33,33 @@ function layout(title: string, body: string): string {
 
 export function deletionPage(contact: string, error?: string): string {
   return layout(
-    'Supprimer votre compte',
-    `<p>Supprimez définitivement votre compte Finance, vos comptes financiers, vos transactions, vos budgets et vos catégories personnelles. Vos sessions seront fermées sur tous vos appareils.</p>
+    'Supprimer votre compte Ma Kombi',
+    `<p>Cette page permet aux utilisateurs de l’application Ma Kombi, éditée par Negro Services, de supprimer leur compte et les données associées.</p>
+    <h2>Comment supprimer votre compte</h2>
+    <p><strong>Depuis cette page :</strong></p>
+    <ol>
+      <li>Saisissez l’adresse e-mail et le mot de passe de votre compte Ma Kombi dans le formulaire ci-dessous.</li>
+      <li>Cochez la case de confirmation.</li>
+      <li>Appuyez sur « Supprimer mon compte ». La suppression est immédiate.</li>
+    </ol>
+    <p><strong>Depuis l’application :</strong> ouvrez l’onglet Profil, choisissez « Supprimer mon compte », saisissez votre mot de passe puis confirmez.</p>
+    <h2>Données supprimées</h2>
+    <p>La suppression est définitive et immédiate. Elle efface de notre base de données :</p>
+    <ul>
+      <li>votre compte (adresse e-mail, nom, mot de passe haché) ;</li>
+      <li>vos comptes financiers et leurs soldes ;</li>
+      <li>vos transactions, virements, budgets et catégories personnelles ;</li>
+      <li>vos sessions de connexion, qui sont fermées sur tous vos appareils ;</li>
+      <li>les identifiants de notification de vos appareils et l’historique des alertes de budget ;</li>
+      <li>les codes de vérification et de réinitialisation de mot de passe en cours.</li>
+    </ul>
+    <h2>Données conservées</h2>
+    <p>Aucune donnée de votre compte n’est conservée dans la base active après la suppression. Les journaux techniques du serveur et les sauvegardes peuvent contenir des traces de votre compte jusqu’à leur rotation automatique, après quoi elles sont effacées. Les prestataires (messagerie électronique, Google Firebase Cloud Messaging) conservent leurs propres traces de livraison selon leur politique.</p>
     ${error ? `<p class="error" role="alert">${error}</p>` : ''}
     <form method="post" action="/api/v1/delete-account">
-      <label for="email">Adresse e-mail du compte Finance</label>
+      <label for="email">Adresse e-mail du compte Ma Kombi</label>
       <input id="email" name="email" type="email" autocomplete="username" maxlength="191" required>
-      <label for="password">Mot de passe Finance</label>
+      <label for="password">Mot de passe Ma Kombi</label>
       <input id="password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
       <label class="confirmation"><input name="confirmation" type="checkbox" value="yes" required> Je confirme la suppression définitive de mon compte et de ses données.</label>
       <button type="submit">Supprimer mon compte</button>
@@ -52,24 +72,24 @@ export function deletionPage(contact: string, error?: string): string {
 export function deletionComplete(): string {
   return layout(
     'Votre compte a été supprimé',
-    '<p>Votre compte Finance et les données associées ont été supprimés de la base active.</p><footer><a href="/api/v1/privacy">Politique de confidentialité</a></footer>',
+    '<p>Votre compte Ma Kombi et les données associées ont été supprimés de la base active.</p><footer><a href="/api/v1/privacy">Politique de confidentialité</a></footer>',
   );
 }
 
 export function privacyPage(contact: string): string {
   return layout(
     'Politique de confidentialité',
-    `<p>Finance est une application de suivi de budget et de saisie manuelle des revenus, dépenses et virements entre comptes suivis dans l’application.</p>
+    `<p>Ma Kombi est une application, éditée par Negro Services, de suivi de budget et de saisie manuelle des revenus, dépenses et virements entre comptes suivis dans l’application.</p>
     <h2>Données traitées et utilisation</h2>
     <ul>
       <li>Votre adresse e-mail, les noms renseignés et les données de connexion servent à gérer votre compte et à sécuriser l’accès. Les mots de passe sont conservés sous forme de hachage.</li>
       <li>Les comptes financiers, soldes, devises, transactions, descriptions, catégories et budgets que vous saisissez servent à calculer et à synchroniser votre suivi financier.</li>
-      <li>Si vous activez les alertes de budget, Finance associe à votre compte un identifiant d’installation Firebase pour transmettre les notifications à l’appareil concerné. Vous pouvez désactiver ces alertes dans votre profil.</li>
+      <li>Si vous activez les alertes de budget, Ma Kombi associe à votre compte un identifiant d’installation Firebase pour transmettre les notifications à l’appareil concerné. Vous pouvez désactiver ces alertes dans votre profil.</li>
     </ul>
     <h2>Prestataires et sécurité</h2>
-    <p>Les données sont traitées sur le serveur de Finance. Le prestataire de messagerie traite l’adresse e-mail pour acheminer les codes de vérification et de réinitialisation. Google Firebase Cloud Messaging reçoit l’identifiant de l’installation et le contenu technique des alertes pour les livrer. Les notifications contiennent le seuil franchi et une référence au budget. Les échanges de l’application avec le serveur de production utilisent HTTPS.</p>
+    <p>Les données sont traitées sur le serveur de Ma Kombi. Le prestataire de messagerie traite l’adresse e-mail pour acheminer les codes de vérification et de réinitialisation. Google Firebase Cloud Messaging reçoit l’identifiant de l’installation et le contenu technique des alertes pour les livrer. Les notifications contiennent le seuil franchi et une référence au budget. Les échanges de l’application avec le serveur de production utilisent HTTPS.</p>
     <h2>Conservation et suppression</h2>
-    <p>Les données de suivi restent dans la base active tant que votre compte existe, sauf si vous les supprimez auparavant. Les codes de vérification et de réinitialisation expirent après dix minutes. Vous pouvez supprimer votre compte depuis le profil de l’application ou depuis notre <a href="/api/v1/delete-account">page de suppression de compte</a>. La confirmation supprime le compte et les données associées de la base active, révoque les sessions et retire les inscriptions aux alertes de Finance.</p>
+    <p>Les données de suivi restent dans la base active tant que votre compte existe, sauf si vous les supprimez auparavant. Les codes de vérification et de réinitialisation expirent après dix minutes. Vous pouvez supprimer votre compte depuis le profil de l’application ou depuis notre <a href="/api/v1/delete-account">page de suppression de compte</a>. La confirmation supprime le compte et les données associées de la base active, révoque les sessions et retire les inscriptions aux alertes de Ma Kombi.</p>
     <p>Les journaux techniques, sauvegardes et traces de livraison éventuellement détenus par les prestataires suivent leur cycle de conservation. Vous pouvez nous contacter pour toute question sur ces données.</p>
     ${contact ? `<h2>Contact</h2><p>Pour toute question de confidentialité ou demande liée à vos données, écrivez à ${contact}.</p>` : ''}`,
   );
