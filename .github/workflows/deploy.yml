@@ -84,10 +84,31 @@ jobs:
           fi
           rm -f -- "$pid_file"
 
+          # Recréer le processus pour appliquer les options de redémarrage automatique :
+          # - exp-backoff-restart-delay : PM2 relance l’API après chaque crash, sans jamais abandonner ;
+          # - max-memory-restart : relance si la mémoire explose (fuite).
           if pm2 describe finance-api >/dev/null 2>&1; then
-            pm2 restart finance-api --update-env
+            pm2 delete finance-api
+          fi
+          pm2 start "$entrypoint" --name finance-api --cwd "$PWD" \
+            --exp-backoff-restart-delay=1000 \
+            --max-memory-restart=700M \
+            --kill-timeout=10000
+
+          # Sauvegarder la liste des processus pour la restaurer après un redémarrage du serveur.
+          pm2 save --force
+
+          # Relancer PM2 (et l’API) au démarrage du serveur.
+          if systemctl is-enabled "pm2-$USER" >/dev/null 2>&1; then
+            echo "Service systemd pm2-$USER actif : PM2 redémarrera au boot."
+          elif command -v crontab >/dev/null 2>&1; then
+            pm2_bin="$(command -v pm2)"
+            node_dir="$(dirname "$(command -v node)")"
+            cron_line="@reboot PATH=$node_dir:/usr/local/bin:/usr/bin:/bin $pm2_bin resurrect >/dev/null 2>&1 # finance-api-pm2-resurrect"
+            { crontab -l 2>/dev/null | grep -v 'finance-api-pm2-resurrect' || true; echo "$cron_line"; } | crontab -
+            echo 'Tâche cron @reboot installée : PM2 redémarrera au boot.'
           else
-            pm2 start "$entrypoint" --name finance-api --cwd "$PWD"
+            echo "::warning::Ni systemd pm2-$USER ni crontab : lancez une fois « pm2 startup » en root sur le serveur." >&2
           fi
 
           # Vérifier que NestJS répond sur le port configuré.
